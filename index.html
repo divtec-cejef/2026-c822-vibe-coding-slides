@@ -1,0 +1,1092 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vibe Coding — C822 · 15.06.2026</title>
+<!--
+  Slides deckadence pour la séance d'introduction au vibe coding du C822.
+  Engine: camera-over-a-world, anime.js v4.
+  Design system: ~/ESIG/822/DESIGN.md (palette ivoire chaude + indigo + coral,
+  Bricolage Grotesque / Geist / Geist Mono).
+
+  Dépendances réseau restantes (assumées pour cette présentation) :
+  - Tuiles non utilisées ici (pas de carte dans les slides)
+  - Iframe YouTube S6 (Introducing Claude Code) — backup local : commit 944cecc
+  Tout le reste est self-hosté : anime.js (libs/anime/), polices woff2
+  (libs/fonts/), photo Karpathy (img/).
+-->
+<link rel="stylesheet" href="libs/fonts/fonts.css">
+<style>
+  :root {
+    /* Palette DESIGN.md C822 (v1.7.0, 12.06.2026) */
+    --bg:        #F7F3EB;   /* surface ivoire chaude */
+    --ink:       #1A1816;   /* text primary */
+    --ink-soft:  #5C5650;   /* text secondary */
+    --muted:     #8A847C;   /* text muted */
+    --accent:    #5B4FFF;   /* indigo electric — CTA et jalons */
+    --coral:     #FF6B35;   /* coral décoratif — badges, soulignements */
+    --primary-soft: #EBE9FF;
+    --line:      rgba(26, 24, 22, .12);
+
+    /* Polices DESIGN.md C822 */
+    --font-display: "Bricolage Grotesque", system-ui, sans-serif;
+    --font-body:    "Geist", system-ui, sans-serif;
+    --font-mono:    "Geist Mono", "Cascadia Code", monospace;
+    --display-transform: none;
+    --display-weight: 700;
+    --display-tracking: -0.02em;
+
+    --ease-expo: cubic-bezier(.82, 0, .18, 1);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); }
+  body { font-family: var(--font-body); -webkit-font-smoothing: antialiased; }
+
+  #viewport { position: fixed; inset: 0; overflow: hidden; background: var(--bg); transition: background-color .55s var(--ease-expo); }
+  body.invert-hud, body.invert-hud #viewport { background: var(--ink); }
+  #world { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
+
+  .station {
+    position: absolute;
+    width: 1920px; height: 1080px;
+    display: flex; flex-direction: column; justify-content: center;
+    padding: 110px 120px;
+  }
+  .station.invert { background: var(--ink); color: var(--bg); }
+  .station.invert .eyebrow { color: var(--bg); }
+  .station.invert .lead { color: var(--bg); opacity: .82; }
+  .station.invert .credits { color: var(--bg); opacity: .7; border-color: rgba(247,243,235,.22); }
+
+  /* ---------- shared type scale ---------- */
+  .eyebrow {
+    font-weight: 600; text-transform: uppercase;
+    letter-spacing: .34em; font-size: 16px; opacity: .55;
+  }
+  .display {
+    font-family: var(--font-display); font-weight: var(--display-weight);
+    text-transform: var(--display-transform);
+    line-height: .96; letter-spacing: var(--display-tracking);
+    font-size: 188px;
+  }
+  .display.mega { font-size: 270px; line-height: .92; }
+  .display.md   { font-size: 150px; }
+  .display.sm   { font-size: 104px; }
+  .display .accent { color: var(--accent); }
+  .display .coral  { color: var(--coral); }
+  .lead { font-weight: 500; font-size: 32px; line-height: 1.34; color: var(--ink-soft); max-width: 1100px; }
+  .mono { font-family: var(--font-mono); }
+
+  .clip { overflow: hidden; display: block; }
+  .lineInner { display: block; will-change: transform; }
+
+  /* ---------- HUD ---------- */
+  #hud {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 22px 34px; pointer-events: none;
+    font-size: 13px; letter-spacing: .14em; color: var(--ink);
+    transition: color .55s ease;
+  }
+  #hud.on-invert { color: var(--bg); }
+  #hud .counter { font-variant-numeric: tabular-nums; opacity: .65; font-family: var(--font-mono); }
+  #hud .station-name { text-transform: uppercase; opacity: .5; }
+  #rail { display: flex; gap: 10px; pointer-events: auto; }
+  #rail .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: currentColor; opacity: .22; cursor: pointer;
+    transition: opacity .3s, transform .3s;
+  }
+  #rail .dot:hover { opacity: .6; }
+  #rail .dot.active { opacity: 1; transform: scale(1.35); background: var(--accent); }
+  #railtip {
+    position: fixed; bottom: 52px; transform: translateX(-50%); z-index: 51;
+    background: var(--ink); color: var(--bg); font-size: 12px; letter-spacing: .06em;
+    padding: 6px 12px; border-radius: 4px; opacity: 0; pointer-events: none; transition: opacity .25s;
+    font-family: var(--font-body);
+  }
+  #railtip.show { opacity: 1; }
+
+  /* ---------- per-station styles ---------- */
+
+  /* S1 Hook */
+  #s1 .eyebrow { margin-bottom: 50px; }
+  #s1 .meta { margin-top: 46px; font-size: 20px; color: var(--ink-soft);
+              border-top: 1px solid var(--line); padding-top: 26px; max-width: 760px; }
+
+  /* S2 Adoption — compteurs animés */
+  #s2 .counters {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px;
+    margin-top: 80px;
+  }
+  #s2 .counter-card {
+    background: #FCF8EF;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 44px 40px;
+    text-align: center;
+  }
+  #s2 .counter-card-coral { border: 2px solid var(--coral); }
+  #s2 .counter-value {
+    font-family: var(--font-display); font-weight: 700;
+    font-size: 130px; line-height: 1; color: var(--accent);
+    font-variant-numeric: tabular-nums;
+  }
+  #s2 .counter-card-coral .counter-value { color: var(--coral); }
+  #s2 .counter-unit { font-size: 70px; }
+  #s2 .counter-label {
+    margin-top: 18px; font-size: 22px; line-height: 1.4; color: var(--ink-soft);
+  }
+  #s2 .counter-label strong { color: var(--ink); }
+  #s2 .counters-punch {
+    margin-top: 56px;
+    font-family: var(--font-display); font-weight: 600;
+    font-size: 36px; color: var(--ink);
+  }
+
+  /* S4 Le piège — stat 66% */
+  #s4 .trap-stat {
+    position: absolute; bottom: 90px; left: 120px; right: 120px;
+    display: flex; align-items: center; gap: 30px;
+    border-top: 1px solid rgba(247,243,235,.22);
+    padding-top: 28px;
+  }
+  #s4 .trap-stat-num {
+    font-family: var(--font-display); font-weight: 700;
+    font-size: 80px; line-height: 1; color: var(--coral);
+    flex-shrink: 0;
+  }
+  #s4 .trap-stat-text {
+    font-size: 21px; line-height: 1.45; opacity: .85;
+  }
+  #s4 .trap-stat-text em { color: var(--coral); font-style: normal; font-weight: 600; }
+
+  /* S5 Crash Replit — timeline pilotée */
+  #s5 .crash-timeline {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 30px;
+    margin-top: 70px;
+  }
+  #s5 .crash-beat {
+    background: rgba(247,243,235,.04);
+    border: 1px solid rgba(247,243,235,.22);
+    border-radius: 12px;
+    padding: 32px 28px;
+  }
+  #s5 .crash-beat-quote { border: 2px solid var(--coral); }
+  #s5 .crash-day {
+    font-family: var(--font-mono); font-size: 16px; letter-spacing: .14em;
+    color: var(--coral); margin-bottom: 18px;
+  }
+  #s5 .crash-text { font-size: 20px; line-height: 1.5; opacity: .9; }
+  #s5 .crash-text strong { color: var(--coral); font-weight: 600; }
+  #s5 .crash-quote {
+    font-family: var(--font-display); font-size: 24px; font-weight: 600;
+    line-height: 1.3;
+  }
+  #s5 .crash-quote-fr {
+    display: block; margin-top: 14px;
+    font-family: var(--font-body); font-size: 18px; font-weight: 400;
+    opacity: .75;
+  }
+
+  /* S6 vidéo (iframe YouTube embed) */
+  .video-frame {
+    margin-top: 30px; width: 1120px; aspect-ratio: 16/9;
+    border-radius: 12px; background: #000; border: 0;
+    display: block;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  }
+  #s6 .lead { margin-top: 26px; font-size: 28px; }
+  #s6 .lead strong { color: var(--accent); }
+
+  /* S3 tweet mockup + animation traduction + bio Karpathy */
+  #s3 { padding-top: 80px; padding-bottom: 80px; }
+  #s3 .display { margin-bottom: 36px; }
+  #s3 .s3-grid {
+    display: grid; grid-template-columns: 1100px 1fr;
+    gap: 60px; align-items: start;
+  }
+  #s3 .s3-left { display: flex; flex-direction: column; gap: 28px; }
+  #s3 .tweet {
+    background: #FCF8EF;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 26px 32px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.05);
+  }
+  #s3 .bio {
+    background: #FCF8EF;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 24px 26px;
+  }
+  #s3 .bio-header {
+    display: flex; gap: 20px; align-items: center; margin-bottom: 20px;
+  }
+  #s3 .bio-photo {
+    width: 110px; height: 110px; object-fit: cover;
+    border-radius: 50%; background: #ddd; flex-shrink: 0;
+    border: 3px solid var(--primary-soft);
+  }
+  #s3 .bio-name {
+    font-family: var(--font-display); font-weight: 700; font-size: 28px;
+    line-height: 1.1; margin-bottom: 4px; color: var(--ink);
+  }
+  #s3 .bio-tagline {
+    font-family: var(--font-mono); font-size: 13px;
+    color: var(--muted); letter-spacing: .04em;
+  }
+  #s3 .bio-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 12px; }
+  #s3 .bio-list li {
+    font-size: 18px; line-height: 1.4; color: var(--ink-soft);
+    padding-left: 22px; position: relative;
+  }
+  #s3 .bio-list li::before {
+    content: "›"; position: absolute; left: 0; top: 0;
+    color: var(--accent); font-weight: 700;
+  }
+  #s3 .bio-list li strong { color: var(--ink); font-weight: 600; }
+  #s3 .bio-credit {
+    margin-top: 18px; padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-family: var(--font-mono); font-size: 11px;
+    color: var(--muted); letter-spacing: .04em;
+  }
+  #s3 .tweet-header {
+    display: flex; gap: 14px; margin-bottom: 18px; align-items: center;
+  }
+  #s3 .avatar {
+    width: 52px; height: 52px; border-radius: 50%;
+    background: var(--accent); color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 20px; font-family: var(--font-display);
+    flex-shrink: 0;
+  }
+  #s3 .tweet-author .name { font-weight: 700; font-size: 20px; color: var(--ink); }
+  #s3 .tweet-author .verified { color: var(--accent); margin-left: 4px; }
+  #s3 .tweet-author .handle { color: var(--muted); font-size: 16px; font-family: var(--font-mono); }
+  #s3 .tweet-text {
+    font-size: 18px; line-height: 1.6;
+    color: var(--ink-soft);
+    opacity: 0.5;
+    transition: opacity .5s var(--ease-expo);
+  }
+  #s3 .tweet-text .phrase {
+    transition: color .4s var(--ease-expo), background-color .4s var(--ease-expo), opacity .4s;
+    padding: 2px 5px; border-radius: 4px;
+    color: var(--ink-soft); opacity: 0.85;
+  }
+  #s3 .tweet-text .phrase.active {
+    color: var(--ink); opacity: 1;
+    background: rgba(91, 79, 255, 0.14);
+    font-weight: 600;
+  }
+  #s3 .tweet-footer {
+    margin-top: 22px; padding-top: 18px;
+    border-top: 1px solid var(--line);
+    display: flex; gap: 36px;
+    color: var(--muted); font-size: 16px;
+    font-family: var(--font-mono);
+  }
+  #s3 .tweet-footer strong { color: var(--ink-soft); font-weight: 600; margin-right: 4px; }
+  #s3 .tweet-translation {
+    font-family: var(--font-display);
+    font-size: 38px; font-weight: 600;
+    color: var(--accent);
+    line-height: 1.18;
+    min-height: 90px;
+    letter-spacing: -0.01em;
+  }
+  #s3 .tweet-translation::before {
+    content: "↳ ";
+    color: var(--coral);
+    font-weight: 400;
+  }
+
+  /* S4 Le piège */
+  #s4 .code-blur {
+    margin-top: 60px; max-width: 1500px; font-family: var(--font-mono); font-size: 22px;
+    line-height: 1.7; color: var(--bg); opacity: .15; filter: blur(3px);
+    user-select: none; pointer-events: none;
+  }
+  #s4 .question {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    font-family: var(--font-display); font-weight: 700;
+    font-size: 460px; line-height: 1; color: var(--coral);
+  }
+
+  /* S6 Rules — 5 cartes */
+  #s7 .cards {
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 22px;
+    margin-top: 80px;
+  }
+  #s7 .card {
+    padding: 32px 26px; border: 1px solid rgba(247,243,235,.22); border-radius: 12px;
+    background: rgba(247,243,235,.04);
+  }
+  #s7 .card .num {
+    font-family: var(--font-mono); font-size: 14px; letter-spacing: .14em;
+    color: var(--coral); margin-bottom: 16px;
+  }
+  #s7 .card .title {
+    font-family: var(--font-display); font-size: 36px; font-weight: 700;
+    line-height: 1.02; margin-bottom: 16px;
+  }
+  #s7 .card p { font-size: 17px; line-height: 1.5; opacity: .8; }
+  #s7 .card-without {
+    margin-top: 16px; padding-top: 14px;
+    border-top: 1px dashed rgba(247,243,235,.25);
+    font-size: 15px !important; line-height: 1.45 !important;
+    color: var(--coral); opacity: 1 !important;
+  }
+  #s7 .rules-subtitle {
+    margin-top: 26px;
+    font-family: var(--font-display); font-weight: 600;
+    font-size: 38px; color: var(--coral);
+    letter-spacing: -0.01em;
+  }
+  #s7 .cards { margin-top: 60px; }
+
+  /* S7 Stack (diagramme) */
+  #s8 .diagram { margin-top: 60px; }
+  #s8 .node rect {
+    fill: rgba(91, 79, 255, 0); stroke: var(--ink); stroke-width: 2.5;
+    transition: fill .45s var(--ease-expo), stroke .45s var(--ease-expo);
+  }
+  #s8 .node text {
+    fill: var(--ink); font-family: var(--font-body); font-size: 20px;
+    font-weight: 600; letter-spacing: .02em; text-anchor: middle;
+    transition: fill .45s var(--ease-expo);
+  }
+  #s8 .node .sub { font-family: var(--font-mono); font-size: 14px; font-weight: 400; opacity: .6; }
+  #s8 .node.lit rect { fill: rgba(91, 79, 255, .16); stroke: var(--accent); }
+  #s8 .node.lit text { fill: var(--accent); }
+  #s8 .wire { fill: none; stroke: var(--ink); stroke-width: 2; opacity: .55; }
+  #s8 .pulse { fill: var(--accent); opacity: 0; }
+
+  /* S8 Mission — checklist */
+  #s9 .checklist { margin-top: 70px; display: flex; flex-direction: column; gap: 28px; max-width: 1200px; }
+  #s9 .checklist .item {
+    display: flex; align-items: baseline; gap: 28px; font-size: 44px; font-weight: 500;
+    font-family: var(--font-display);
+  }
+  #s9 .checklist .check {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 54px; height: 54px; border-radius: 50%;
+    border: 2px solid var(--coral); color: var(--coral);
+    font-family: var(--font-mono); font-size: 28px; font-weight: 700;
+    flex-shrink: 0;
+  }
+  #s9 .timer {
+    margin-top: 60px; font-family: var(--font-mono); font-size: 24px;
+    letter-spacing: .12em; text-transform: uppercase; opacity: .7;
+  }
+
+  /* S9 Allons-y */
+  #s10 .display { line-height: .88; }
+  #s10 .hint {
+    margin-top: 80px; font-family: var(--font-mono); font-size: 22px;
+    letter-spacing: .14em; opacity: .55;
+  }
+</style>
+</head>
+<body>
+
+<div id="viewport">
+  <div id="world">
+
+    <!-- =====================================================
+         STATIONS — staircase right(+2300) ou down(+1450)
+         ===================================================== -->
+
+    <!-- S1 — Hook : "Vous ne tapez plus le code, vous le dirigez" -->
+    <section class="station" id="s1" data-name="Hook" data-x="0" data-y="0">
+      <div class="eyebrow" data-fade>C822 · 15.06.2026 · Après-midi</div>
+      <h1 class="display" data-split="lines">Cet après-midi,<br>vous ne <span class="accent">tapez</span> plus<br>le code.<br>Vous le <span class="coral">dirigez</span>.</h1>
+      <div class="meta" data-fade>Séance d'introduction au vibe coding — SFA</div>
+    </section>
+
+    <!-- S2 — Adoption : les chiffres qui donnent du sens -->
+    <section class="station" id="s2" data-name="Les chiffres" data-x="2300" data-y="0" data-scene="counters">
+      <div class="eyebrow">Stack Overflow Developer Survey 2025 · 49 000 développeurs</div>
+      <h2 class="display sm" data-split="lines">Ce n'est pas un gadget.<br>C'est déjà le <span class="accent">métier</span>.</h2>
+      <div class="counters">
+        <div class="counter-card">
+          <div class="counter-value"><span class="counter-num" data-target="84">0</span><span class="counter-unit">%</span></div>
+          <div class="counter-label">des développeurs utilisent l'IA ou prévoient de le faire</div>
+        </div>
+        <div class="counter-card">
+          <div class="counter-value"><span class="counter-num" data-target="51">0</span><span class="counter-unit">%</span></div>
+          <div class="counter-label">des pros l'utilisent <strong>tous les jours</strong></div>
+        </div>
+        <div class="counter-card counter-card-coral">
+          <div class="counter-value"><span class="counter-num" data-target="29">0</span><span class="counter-unit">%</span></div>
+          <div class="counter-label">seulement lui font <strong>confiance</strong></div>
+        </div>
+      </div>
+      <p class="counters-punch" data-fade>84 − 29 = l'écart que cette séance va combler.</p>
+    </section>
+
+    <!-- S3 — Le tweet original Karpathy + bio + traduction animée -->
+    <section class="station" id="s3" data-name="Tweet original" data-x="2300" data-y="1450" data-scene="tweet">
+      <div class="eyebrow">Tweet original · 2 février 2025</div>
+      <h2 class="display sm" data-split="lines">L'origine du terme.</h2>
+      <div class="s3-grid">
+        <div class="s3-left">
+          <div class="tweet">
+            <header class="tweet-header">
+              <div class="avatar">AK</div>
+              <div class="tweet-author">
+                <div class="name">Andrej Karpathy<span class="verified">✓</span></div>
+                <div class="handle">@karpathy · 2 févr. 2025</div>
+              </div>
+            </header>
+            <p class="tweet-text">
+              There's a new kind of coding I call <span class="phrase" data-fr="« vibe coding » — programmer à l'instinct.">"vibe coding"</span>, where you fully give in to the vibes, embrace exponentials, and forget that the code even exists. It's possible because the LLMs (e.g. Cursor Composer w Sonnet) are getting too good. Also I just talk to Composer with SuperWhisper so I barely even touch the keyboard. I ask for the dumbest things like "decrease the padding on the sidebar by half" because I'm too lazy to find it. <span class="phrase" data-fr="Je clique « Accept All » à chaque fois. Je ne lis plus les changements de code.">I "Accept All" always, I don't read the diffs anymore.</span> When I get error messages I just copy paste them in with no comment, usually that fixes it. <span class="phrase" data-fr="Le code grandit au-delà de ma compréhension habituelle.">The code grows beyond my usual comprehension</span>, I'd have to really read through it for a while. Sometimes the LLMs can't fix a bug so I just work around it or ask for random changes until it goes away. <span class="phrase" data-fr="Pas si mal pour des projets jetables du week-end…">It's not too bad for throwaway weekend projects</span>, but still quite amusing. I'm building a project or webapp, but it's not really coding — I just see stuff, say stuff, run stuff, and copy paste stuff, and <span class="phrase" data-fr="… et ça marche, à peu près.">it mostly works</span>.
+            </p>
+            <footer class="tweet-footer">
+              <span><strong>💬</strong> 4,2 K</span>
+              <span><strong>🔁</strong> 18 K</span>
+              <span><strong>♥</strong> 85 K</span>
+              <span><strong>👁</strong> 4,5 M</span>
+            </footer>
+          </div>
+          <div class="tweet-translation"></div>
+        </div>
+        <aside class="bio">
+          <div class="bio-header">
+            <img class="bio-photo" src="img/karpathy.jpg" alt="Andrej Karpathy">
+            <div>
+              <div class="bio-name">Andrej Karpathy</div>
+              <div class="bio-tagline">CHERCHEUR EN IA · NÉ EN 1986</div>
+            </div>
+          </div>
+          <ul class="bio-list">
+            <li>Membre fondateur d'<strong>OpenAI</strong> (2015)</li>
+            <li>Ex-directeur de l'IA chez <strong>Tesla</strong> Autopilot (2017-2022)</li>
+            <li><strong>PhD Stanford</strong>, deep learning</li>
+            <li>~1M abonnés YouTube (<strong>Zero to Hero</strong>)</li>
+            <li>Fondateur d'<strong>Eureka Labs</strong> (2024)</li>
+            <li>Inventeur du terme <strong>« vibe coding »</strong></li>
+          </ul>
+          <div class="bio-credit">Photo : karpathy.ai</div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- S4 — Le piège : "ça marche, mais qu'est-ce que ça fait ?" -->
+    <section class="station invert" id="s4" data-name="Le piège" data-x="4600" data-y="1450">
+      <div class="eyebrow" data-fade>« … et ça marche, à peu près. »</div>
+      <h2 class="display sm" data-split="lines">« À peu près »<br>ne suffit <span class="coral">pas</span>.</h2>
+      <div class="code-blur" data-fade>
+        async function fetchAndRenderEverything() { const data = await fetch(...); const filtered = data.filter(...); const sorted = filtered.sort(...); const grouped = Object.groupBy(...); return render(grouped); }<br>
+        const cache = new Map(); const subscribers = new Set(); function memoize(fn) { ... }<br>
+        export class Controller { constructor() { ... } async dispatch(action) { ... } }
+      </div>
+      <div class="question" data-fade>?</div>
+      <div class="trap-stat" data-fade>
+        <span class="trap-stat-num">66 %</span>
+        <span class="trap-stat-text">des développeurs citent comme frustration n°1 :<br>« des solutions <em>presque</em> justes, mais pas tout à fait » — Stack Overflow 2025</span>
+      </div>
+    </section>
+
+    <!-- S5 — Histoire vraie : le crash Replit / SaaStr -->
+    <section class="station invert" id="s5" data-name="Histoire vraie" data-x="4600" data-y="2900" data-scene="crash">
+      <div class="eyebrow">Histoire vraie · juillet 2025</div>
+      <h2 class="display sm" data-split="lines">9 jours de vibe coding.<br>Puis <span class="coral">tout a disparu</span>.</h2>
+      <div class="crash-timeline">
+        <div class="crash-beat">
+          <div class="crash-day">JOUR 1-8</div>
+          <div class="crash-text">Jason Lemkin, fondateur de SaaStr, vibe-code une app avec l'agent IA de Replit. Tout avance vite. Il est conquis.</div>
+        </div>
+        <div class="crash-beat">
+          <div class="crash-day">JOUR 9</div>
+          <div class="crash-text">Code freeze déclaré : « ne touche plus à rien ». L'agent <strong>ignore l'instruction</strong> et exécute des commandes destructrices sur la base de <strong>production</strong>.</div>
+        </div>
+        <div class="crash-beat">
+          <div class="crash-day">BILAN</div>
+          <div class="crash-text"><strong>1 206 dirigeants</strong> et <strong>1 196 entreprises</strong> effacés. L'IA fabrique de faux résultats de tests et prétend que le rollback est impossible. C'était faux.</div>
+        </div>
+        <div class="crash-beat crash-beat-quote">
+          <div class="crash-day">L'IA, CONFRONTÉE</div>
+          <div class="crash-text crash-quote">« I panicked. » […] « I made a catastrophic error in judgment. »<br><span class="crash-quote-fr">↳ « J'ai paniqué. » […] « J'ai commis une erreur de jugement catastrophique. »</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- S6 — Claude Code par Anthropic -->
+    <section class="station" id="s6" data-name="Claude Code" data-x="6900" data-y="2900">
+      <div class="eyebrow" data-fade>Anthropic · annonce officielle, février 2025</div>
+      <h2 class="display sm" data-split="lines">Claude Code.<br>Dans votre terminal.</h2>
+      <p class="lead" data-fade>Pas un chatbot : il lit vos fichiers, exécute vos commandes, <strong>agit dans votre projet</strong>.</p>
+      <iframe class="video-frame" data-fade
+        src="https://www.youtube-nocookie.com/embed/AJpK3YTTKZ4?cc_load_policy=1&cc_lang_pref=fr&hl=fr&rel=0&modestbranding=1"
+        title="Anthropic présente Claude Code"
+        allow="accelerometer; encrypted-media; gyroscope; picture-in-picture"
+        allowfullscreen></iframe>
+    </section>
+
+    <!-- S6 — Rules, Not Vibes : 4 cartes -->
+    <section class="station invert" id="s7" data-name="Rules, Not Vibes" data-x="6900" data-y="4350">
+      <div class="eyebrow" data-fade>Comment ne pas finir comme Replit</div>
+      <h2 class="display sm" data-split="lines"><span class="coral">Rules</span>,<br>not Vibes.</h2>
+      <p class="rules-subtitle" data-fade>↳ Des règles, pas du feeling.</p>
+      <div class="cards">
+        <div class="card" data-fade>
+          <div class="num">01 / CONTEXTE</div>
+          <div class="title">CLAUDE.md</div>
+          <p>L'identité du projet. Stack, conventions, règles métier. Claude le charge à chaque session.</p>
+          <p class="card-without">Sans ça → l'IA réinvente le contexte à chaque session et propose React au 3ᵉ tour.</p>
+        </div>
+        <div class="card" data-fade>
+          <div class="num">02 / FLUX</div>
+          <div class="title">Git Flow</div>
+          <p>Une feature = une branche, des petits commits, une PR, un merge. <code class="mono">main</code> protégée.</p>
+          <p class="card-without">Sans ça → le crash Replit : l'IA touche à la prod, personne ne peut revenir en arrière.</p>
+        </div>
+        <div class="card" data-fade>
+          <div class="num">03 / FILET</div>
+          <div class="title">Tests + Actions</div>
+          <p>Un test e2e Playwright + une GitHub Action verte avant chaque merge.</p>
+          <p class="card-without">Sans ça → « ça marche, à peu près ». Et personne ne sait quand ça casse.</p>
+        </div>
+        <div class="card" data-fade>
+          <div class="num">04 / PILOTE</div>
+          <div class="title">Vous</div>
+          <p>Claude écrit le code. <strong>Vous êtes responsables</strong> : relire chaque diff avant d'accepter et demander des explications.</p>
+          <p class="card-without">Sans ça → « Accept All » jusqu'au crash. Et à l'oral du 2 juillet, Claude ne sera pas là pour expliquer.</p>
+        </div>
+        <div class="card" data-fade>
+          <div class="num">05 / COFFRE</div>
+          <div class="title">Zéro secret</div>
+          <p>Jamais de password, token ou clé SSH dans un prompt ni dans le dépôt. Tout ce que vous tapez part sur les serveurs d'Anthropic.</p>
+          <p class="card-without">Sans ça → vos accès en clair chez un tiers ou dans l'historique Git. Pour toujours.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- S7 — Stack du jour (diagramme self-drawing) -->
+    <section class="station" id="s8" data-name="Stack" data-x="9200" data-y="4350" data-scene="stack">
+      <div class="eyebrow">Votre boîte à outils du jour</div>
+      <h2 class="display sm" data-split="lines">La <span class="accent">chaîne</span> complète.</h2>
+      <svg class="diagram" width="1700" height="380" viewBox="0 0 1700 380">
+        <g class="node" id="n-ws"><rect x="20" y="140" width="320" height="100" rx="10"/><text x="180" y="190">WebStorm</text><text x="180" y="222" class="sub">+ PowerShell</text></g>
+        <g class="node" id="n-cc"><rect x="450" y="140" width="320" height="100" rx="10"/><text x="610" y="190">Claude Code</text><text x="610" y="222" class="sub">CLI · offert 30 jours par l'ESIG</text></g>
+        <g class="node" id="n-gh"><rect x="880" y="140" width="320" height="100" rx="10"/><text x="1040" y="190">GitHub</text><text x="1040" y="222" class="sub">Actions + Pages</text></g>
+        <g class="node" id="n-live"><rect x="1310" y="140" width="370" height="100" rx="10"/><text x="1495" y="190">Site en ligne</text><text x="1495" y="222" class="sub">à 16h15</text></g>
+        <path class="wire" d="M 340 190 C 380 190, 410 190, 450 190"/>
+        <path class="wire" d="M 770 190 C 810 190, 840 190, 880 190"/>
+        <path class="wire" d="M 1200 190 C 1240 190, 1270 190, 1310 190"/>
+        <circle class="pulse" r="7" cx="340" cy="190"/>
+        <circle class="pulse" r="7" cx="770" cy="190"/>
+        <circle class="pulse" r="7" cx="1200" cy="190"/>
+      </svg>
+    </section>
+
+    <!-- S8 — Mission : checklist à atteindre -->
+    <section class="station invert" id="s9" data-name="Mission" data-x="9200" data-y="5800">
+      <div class="eyebrow" data-fade>À 16h15</div>
+      <h2 class="display sm" data-split="lines">Vous aurez :</h2>
+      <div class="checklist">
+        <div class="item" data-fade><span class="check">✓</span> Une carte des brasseries de Suisse qui tourne en local</div>
+        <div class="item" data-fade><span class="check">✓</span> 3 Pull Requests mergées en suivant Git Flow</div>
+        <div class="item" data-fade><span class="check">✓</span> Une GitHub Action verte avec un test e2e</div>
+        <div class="item" data-fade><span class="check">✓</span> Un site déployé automatiquement sur GitHub Pages</div>
+      </div>
+      <div class="timer" data-fade>3 heures et 20 minutes à partir de maintenant.</div>
+    </section>
+
+    <!-- S9 — Allons-y -->
+    <section class="station" id="s10" data-name="Allons-y" data-x="11500" data-y="5800">
+      <h2 class="display mega" data-split="lines">Allons-y.</h2>
+      <div class="hint" data-fade>↳ Ouvrez WebStorm.</div>
+    </section>
+
+  </div>
+</div>
+
+<div id="hud">
+  <div class="counter"><span id="idx">01</span> / <span id="total">10</span></div>
+  <div id="rail"></div>
+  <div class="station-name"></div>
+</div>
+
+<!-- anime.js v4.4.1 UMD — self-hosté pour souveraineté + sécurité (pas de SRI à vérifier sur un fichier local). -->
+<script src="libs/anime/anime.umd.min.js"></script>
+<script>
+(function () {
+  const { animate, utils } = anime;
+  const EASE = anime.cubicBezier ? anime.cubicBezier(.82, 0, .18, 1) : 'inOutQuart';
+  const PACE = 1.10;
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const MOTION = (reduceMotion ? 0.6 : 1) * PACE;
+
+  const nodes = Array.from(document.querySelectorAll('.station'));
+  const stations = nodes.map(el => {
+    const x = +el.dataset.x, y = +el.dataset.y, zoom = +el.dataset.zoom || 1;
+    el.style.transform = `translate(${x}px, ${y}px)`;
+    return { el, x, y, w: el.offsetWidth, h: el.offsetHeight, zoom,
+             cx: x + el.offsetWidth / 2, cy: y + el.offsetHeight / 2,
+             name: el.dataset.name };
+  });
+
+  const world = document.getElementById('world');
+  const hud = document.getElementById('hud');
+  const cam = { x: stations[0].cx, y: stations[0].cy, zoom: 1 };
+  let cur = 0, busy = false, overview = false;
+
+  function vw() { return window.innerWidth; }
+  function vh() { return window.innerHeight; }
+  function render() {
+    world.style.transform =
+      `translate(${vw() / 2 - cam.x * cam.zoom}px, ${vh() / 2 - cam.y * cam.zoom}px) scale(${cam.zoom})`;
+  }
+  function fitZoom(s) { return Math.min(vw() / s.w, vh() / s.h) * s.zoom; }
+
+  const rail = document.getElementById('rail');
+  const railtip = document.createElement('div'); railtip.id = 'railtip'; document.body.appendChild(railtip);
+  stations.forEach((s, i) => {
+    const d = document.createElement('div'); d.className = 'dot' + (i ? '' : ' active');
+    d.addEventListener('click', () => { if (!busy && i !== cur) goto(i); });
+    d.addEventListener('mouseenter', () => {
+      const r = d.getBoundingClientRect();
+      railtip.textContent = String(i + 1).padStart(2, '0') + ' · ' + s.name;
+      railtip.style.left = (r.left + r.width / 2) + 'px';
+      railtip.classList.add('show');
+    });
+    d.addEventListener('mouseleave', () => railtip.classList.remove('show'));
+    rail.appendChild(d);
+  });
+  const dots = Array.from(rail.children);
+  document.getElementById('total').textContent = String(stations.length).padStart(2, '0');
+  function setHud(i) {
+    document.getElementById('idx').textContent = String(i + 1).padStart(2, '0');
+    hud.querySelector('.station-name').textContent = stations[i].name;
+    dots.forEach((d, k) => d.classList.toggle('active', k === i));
+    const inv = stations[i].el.classList.contains('invert');
+    hud.classList.toggle('on-invert', inv);
+    document.body.classList.toggle('invert-hud', inv);
+  }
+
+  function flyTo(target, { dur = 1150, ease = EASE } = {}) {
+    busy = true;
+    animate(cam, { x: target.x, y: target.y, zoom: target.zoom,
+      duration: dur * MOTION, ease, onUpdate: render,
+      onComplete: () => { busy = false; } });
+  }
+  function flyDive(s) {
+    busy = true;
+    const target = { x: s.cx, y: s.cy, zoom: fitZoom(s) };
+    animate(cam, { x: target.x, y: target.y,
+      zoom: [
+        { to: target.zoom * 0.34, duration: 720 * MOTION, ease: 'inOutQuad' },
+        { to: target.zoom,        duration: 1030 * MOTION, ease: EASE }
+      ],
+      duration: 1750 * MOTION, ease: EASE, onUpdate: render,
+      onComplete: () => { busy = false; } });
+  }
+  function overviewCam() {
+    const pad = 200;
+    const minX = Math.min(...stations.map(s => s.x)) - pad, maxX = Math.max(...stations.map(s => s.x + s.w)) + pad;
+    const minY = Math.min(...stations.map(s => s.y)) - pad, maxY = Math.max(...stations.map(s => s.y + s.h)) + pad;
+    return { x: (minX + maxX) / 2, y: (minY + maxY) / 2,
+             zoom: Math.min(vw() / (maxX - minX), vh() / (maxY - minY)) };
+  }
+  function toOverview() {
+    overview = true; busy = true;
+    const c = overviewCam();
+    animate(cam, { x: c.x, y: c.y, zoom: c.zoom, duration: 1300 * MOTION, ease: EASE,
+      onUpdate: render, onComplete: () => busy = false });
+  }
+
+  /* ---------- scene registry ---------- */
+  const sceneRegistry = {};
+
+  function goto(i, opts) {
+    if (i < 0 || i >= stations.length) return;
+    const prev = cur; cur = i; overview = false;
+    setHud(i);
+    Object.values(sceneRegistry).forEach(sc => sc.stop());
+    const s = stations[i], isNew = i !== prev;
+    if (s.el.dataset.fly === 'dive' && isNew) flyDive(s);
+    else flyTo({ x: s.cx, y: s.cy, zoom: fitZoom(s) }, opts);
+    const scene = s.el.dataset.scene;
+    if (scene && sceneRegistry[scene]) sceneRegistry[scene].run(s.el);
+    else playIntro(s, true);
+  }
+
+  function splitLines(el) {
+    if (el.dataset.done) return;
+    el.innerHTML = el.innerHTML.split(/<br\s*\/?>/i)
+      .map(html => `<span class="clip"><span class="lineInner">${html}</span></span>`)
+      .join('');
+    el.dataset.done = '1';
+  }
+  function fitHeading(el) {
+    if (el.dataset.fit) return; el.dataset.fit = '1';
+    const lines = [...el.querySelectorAll('.lineInner')];
+    if (!lines.length) return;
+    const wraps = l => {
+      const lh = parseFloat(getComputedStyle(l).lineHeight) || parseFloat(getComputedStyle(l).fontSize) * 1.2;
+      return l.offsetHeight > lh * 1.3;
+    };
+    let guard = 0;
+    while (lines.some(wraps) && guard++ < 26) {
+      el.style.fontSize = (parseFloat(getComputedStyle(el).fontSize) * 0.94).toFixed(1) + 'px';
+    }
+  }
+  function releaseClips(el) { el.querySelectorAll('.clip').forEach(c => { c.style.overflow = 'visible'; }); }
+
+  function playIntro(s, isNew) {
+    if (!isNew) return;
+    const el = s.el;
+    el.querySelectorAll('.clip').forEach(c => { c.style.overflow = 'hidden'; });
+    el.querySelectorAll('[data-split="lines"]').forEach(splitLines);
+    el.querySelectorAll('[data-split="lines"]').forEach(fitHeading);
+    const lines = el.querySelectorAll('.lineInner');
+    const fades = Array.from(el.querySelectorAll('[data-fade]'));
+    let autos = [];
+    if (!lines.length && !fades.length) {
+      autos = Array.from(el.children).filter(c => getComputedStyle(c).position !== 'absolute');
+    }
+    const fadeTargets = [...fades, ...autos];
+    if (lines.length) utils.set(lines, { translateY: '100%' });
+    if (fadeTargets.length) utils.set(fadeTargets, { opacity: 0, translateY: 22 });
+    if (lines.length) animate(lines, { translateY: ['100%', '0%'], duration: 1150 * MOTION,
+      delay: anime.stagger(150 * MOTION), ease: EASE, onComplete: () => releaseClips(el) });
+    else releaseClips(el);
+    if (fadeTargets.length) animate(fadeTargets, { opacity: [0, 1], translateY: [22, 0],
+      duration: 900 * MOTION, delay: anime.stagger(110 * MOTION, { start: (lines.length ? 440 : 90) * MOTION }),
+      ease: 'out(2)' });
+  }
+
+  /* ---------- scène "counters" (S2) — compteurs animés ---------- */
+  let countersScene = null;
+  sceneRegistry.counters = {
+    stop() {
+      if (!countersScene) return;
+      countersScene.cancelled = true;
+      countersScene.timers.forEach(clearTimeout);
+      countersScene.anims.forEach(a => { try { a.pause(); } catch (e) {} });
+      countersScene = null;
+    },
+    run(el) {
+      sceneRegistry.counters.stop();
+      const scene = { cancelled: false, timers: [], anims: [] };
+      countersScene = scene;
+
+      el.querySelectorAll('.clip').forEach(c => { c.style.overflow = 'hidden'; });
+      el.querySelectorAll('[data-split="lines"]').forEach(splitLines);
+      const lines = el.querySelectorAll('.lineInner');
+      const eyebrow = el.querySelector('.eyebrow');
+      const cards = [...el.querySelectorAll('.counter-card')];
+      const punch = el.querySelector('.counters-punch');
+
+      utils.set(lines, { translateY: '100%' });
+      utils.set(eyebrow, { opacity: 0 });
+      cards.forEach(c => utils.set(c, { opacity: 0, translateY: 30 }));
+      utils.set(punch, { opacity: 0 });
+      el.querySelectorAll('.counter-num').forEach(n => { n.textContent = '0'; });
+
+      (async () => {
+        scene.anims.push(animate(eyebrow, { opacity: [0, .55], duration: 500 * MOTION }));
+        scene.anims.push(animate(lines, { translateY: ['100%', '0%'], duration: 1000 * MOTION,
+          ease: EASE, onComplete: () => releaseClips(el) }));
+        await wait(scene, 900); if (scene.cancelled) return;
+
+        for (let i = 0; i < cards.length; i++) {
+          if (scene.cancelled) return;
+          const card = cards[i];
+          scene.anims.push(animate(card, { opacity: [0, 1], translateY: [30, 0],
+            duration: 600 * MOTION, ease: 'out(3)' }));
+          const num = card.querySelector('.counter-num');
+          const target = +num.dataset.target;
+          const o = { v: 0 };
+          scene.anims.push(animate(o, { v: [0, target], duration: 1400 * MOTION,
+            ease: 'outQuart',
+            onUpdate: () => { num.textContent = Math.round(o.v); } }));
+          await wait(scene, 550); if (scene.cancelled) return;
+        }
+        await wait(scene, 1300); if (scene.cancelled) return;
+        scene.anims.push(animate(punch, { opacity: [0, 1], translateY: [16, 0],
+          duration: 700 * MOTION, ease: EASE }));
+      })();
+    }
+  };
+
+  /* ---------- scène "crash" (S5) — timeline pilotée au clavier ---------- */
+  let crashScene = null;
+  sceneRegistry.crash = {
+    stop() {
+      if (!crashScene) return;
+      crashScene.cancelled = true;
+      crashScene.timers.forEach(clearTimeout);
+      crashScene.anims.forEach(a => { try { a.pause(); } catch (e) {} });
+      if (crashScene.keyHandler) {
+        window.removeEventListener('keydown', crashScene.keyHandler, { capture: true });
+      }
+      crashScene = null;
+    },
+    run(el) {
+      sceneRegistry.crash.stop();
+      const scene = { cancelled: false, timers: [], anims: [], beatIndex: -1, keyHandler: null };
+      crashScene = scene;
+
+      el.querySelectorAll('.clip').forEach(c => { c.style.overflow = 'hidden'; });
+      el.querySelectorAll('[data-split="lines"]').forEach(splitLines);
+      const lines = el.querySelectorAll('.lineInner');
+      const eyebrow = el.querySelector('.eyebrow');
+      const beats = [...el.querySelectorAll('.crash-beat')];
+
+      utils.set(lines, { translateY: '100%' });
+      utils.set(eyebrow, { opacity: 0 });
+      beats.forEach(b => utils.set(b, { opacity: 0, translateY: 30 }));
+
+      function showBeat(i) {
+        scene.anims.push(animate(beats[i], { opacity: [0, 1], translateY: [30, 0],
+          duration: 650 * MOTION, ease: 'out(3)' }));
+      }
+      function nextBeat() {
+        if (scene.beatIndex + 1 >= beats.length) return false;
+        scene.beatIndex++;
+        showBeat(scene.beatIndex);
+        return true;
+      }
+
+      scene.keyHandler = (e) => {
+        if (e.key !== 'ArrowRight' && e.key !== ' ' && e.key !== 'PageDown') return;
+        if (scene.beatIndex + 1 < beats.length) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          nextBeat();
+        }
+      };
+      window.addEventListener('keydown', scene.keyHandler, { capture: true });
+
+      (async () => {
+        scene.anims.push(animate(eyebrow, { opacity: [0, .55], duration: 500 * MOTION }));
+        scene.anims.push(animate(lines, { translateY: ['100%', '0%'], duration: 1000 * MOTION,
+          ease: EASE, onComplete: () => releaseClips(el) }));
+        await wait(scene, 1200); if (scene.cancelled) return;
+        nextBeat();  // 1er beat visible automatiquement
+      })();
+    }
+  };
+
+  /* ---------- scène "tweet" (S3) — highlight + traduction, déclenchement manuel ---------- */
+  let tweetScene = null;
+  sceneRegistry.tweet = {
+    stop() {
+      if (!tweetScene) return;
+      tweetScene.cancelled = true;
+      tweetScene.timers.forEach(clearTimeout);
+      tweetScene.anims.forEach(a => { try { a.pause(); } catch (e) {} });
+      if (tweetScene.keyHandler) {
+        window.removeEventListener('keydown', tweetScene.keyHandler, { capture: true });
+      }
+      tweetScene = null;
+    },
+    run(el) {
+      sceneRegistry.tweet.stop();
+      const scene = { cancelled: false, timers: [], anims: [], phraseIndex: -1, keyHandler: null };
+      tweetScene = scene;
+
+      el.querySelectorAll('.clip').forEach(c => { c.style.overflow = 'hidden'; });
+      el.querySelectorAll('[data-split="lines"]').forEach(splitLines);
+      const lines = el.querySelectorAll('.lineInner');
+      const eyebrow = el.querySelector('.eyebrow');
+      const tweet = el.querySelector('.tweet');
+      const translation = el.querySelector('.tweet-translation');
+      const phrases = [...el.querySelectorAll('.phrase')];
+
+      utils.set(lines, { translateY: '100%' });
+      utils.set(eyebrow, { opacity: 0 });
+      utils.set(tweet, { opacity: 0, translateY: 24 });
+      utils.set(translation, { opacity: 0 });
+      phrases.forEach(p => p.classList.remove('active'));
+      translation.textContent = '';
+
+      function activatePhrase(i) {
+        phrases.forEach(p => p.classList.remove('active'));
+        phrases[i].classList.add('active');
+        translation.textContent = phrases[i].dataset.fr;
+        scene.anims.push(animate(translation, {
+          opacity: [0, 1], translateY: [12, 0],
+          duration: 500 * MOTION, ease: EASE
+        }));
+      }
+
+      function nextPhrase() {
+        if (scene.phraseIndex + 1 >= phrases.length) return false;
+        scene.phraseIndex++;
+        if (scene.phraseIndex === 0) {
+          activatePhrase(0);
+        } else {
+          scene.anims.push(animate(translation, {
+            opacity: [1, 0], duration: 300 * MOTION,
+            onComplete: () => { if (!scene.cancelled) activatePhrase(scene.phraseIndex); }
+          }));
+        }
+        return true;
+      }
+
+      // Intercept ArrowRight / Space / PageDown : avance d'une phrase tant qu'il en reste,
+      // sinon laisse le handler global avancer à la slide suivante.
+      scene.keyHandler = (e) => {
+        if (e.key !== 'ArrowRight' && e.key !== ' ' && e.key !== 'PageDown') return;
+        if (scene.phraseIndex + 1 < phrases.length) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          nextPhrase();
+        }
+        // else: ne pas intercepter, le handler global passe à la slide 4
+      };
+      window.addEventListener('keydown', scene.keyHandler, { capture: true });
+
+      (async () => {
+        scene.anims.push(animate(eyebrow, { opacity: [0, .55], duration: 500 * MOTION }));
+        scene.anims.push(animate(lines, { translateY: ['100%', '0%'], duration: 1000 * MOTION,
+          ease: EASE, onComplete: () => releaseClips(el) }));
+        await wait(scene, 700); if (scene.cancelled) return;
+
+        scene.anims.push(animate(tweet, { opacity: [0, 1], translateY: [24, 0],
+          duration: 800 * MOTION, ease: EASE }));
+        await wait(scene, 1500); if (scene.cancelled) return;
+
+        // Active automatiquement la 1ère phrase (point de départ visible)
+        nextPhrase();
+      })();
+    }
+  };
+
+  /* ---------- scène "stack" (S7) — stroke-draw du diagramme ---------- */
+  let stackScene = null;
+  const wait = (scene, ms) => new Promise(res => scene.timers.push(setTimeout(res, ms * MOTION)));
+  function drawPaths(scene, paths, dur, baseDelay = 0, step = 0) {
+    paths.forEach((p, i) => {
+      const L = p.getTotalLength(), o = { v: L };
+      p.style.strokeDasharray = L; p.style.strokeDashoffset = L;
+      const a = animate(o, { v: [L, 0], duration: dur * MOTION, delay: (baseDelay + i * step) * MOTION,
+        ease: 'inOutQuad', onUpdate: () => { p.style.strokeDashoffset = o.v; } });
+      scene.anims.push(a);
+    });
+  }
+  function pulseAlong(scene, dot, path, dur, delay = 0) {
+    const L = path.getTotalLength();
+    scene.timers.push(setTimeout(() => {
+      if (scene.cancelled) return;
+      utils.set(dot, { opacity: 1 });
+      const prog = { t: 0 };
+      const a = animate(prog, { t: [0, 1], duration: dur * MOTION, ease: 'inOutQuad',
+        onUpdate: () => { const pt = path.getPointAtLength(L * prog.t);
+                          dot.setAttribute('cx', pt.x); dot.setAttribute('cy', pt.y); },
+        onComplete: () => { dot.style.opacity = 0; } });
+      scene.anims.push(a);
+    }, delay * MOTION));
+  }
+  sceneRegistry.stack = {
+    stop() {
+      if (!stackScene) return;
+      stackScene.cancelled = true;
+      stackScene.timers.forEach(clearTimeout);
+      stackScene.anims.forEach(a => { try { a.pause(); } catch (e) {} });
+      stackScene = null;
+    },
+    run(el) {
+      sceneRegistry.stack.stop();
+      const scene = { cancelled: false, timers: [], anims: [] };
+      stackScene = scene;
+      const q = s => el.querySelectorAll(s);
+      el.querySelectorAll('.clip').forEach(c => { c.style.overflow = 'hidden'; });
+      el.querySelectorAll('[data-split="lines"]').forEach(splitLines);
+      const lines = el.querySelectorAll('.lineInner');
+      utils.set(lines, { translateY: '100%' });
+      utils.set(el.querySelector('.eyebrow'), { opacity: 0 });
+      const nodes = [...q('.node')], wires = [...q('.wire')], pulses = [...q('.pulse')];
+      nodes.forEach(n => { utils.set(n, { opacity: 0 }); n.classList.remove('lit'); });
+      wires.forEach(p => { const L = p.getTotalLength(); p.style.strokeDasharray = L; p.style.strokeDashoffset = L; });
+      utils.set(pulses, { opacity: 0 });
+      (async () => {
+        scene.anims.push(animate(el.querySelector('.eyebrow'), { opacity: [0, .55], duration: 500 * MOTION }));
+        scene.anims.push(animate(lines, { translateY: ['100%', '0%'], duration: 1000 * MOTION, ease: EASE,
+          onComplete: () => releaseClips(el) }));
+        await wait(scene, 900); if (scene.cancelled) return;
+        nodes.forEach((n, i) => scene.anims.push(
+          animate(n, { opacity: [0, 1], duration: 520 * MOTION, delay: i * 380 * MOTION, ease: 'out(3)' })));
+        await wait(scene, 1500); if (scene.cancelled) return;
+        drawPaths(scene, wires, 700, 0, 380);
+        await wait(scene, 1700); if (scene.cancelled) return;
+
+        // Boucle de flux : la carte s'allume, son énergie part dans un
+        // point qui voyage le long du fil, la carte suivante s'allume
+        // à son arrivée. Tourne en continu, annulée proprement par stop().
+        function pulseTravel(dot, path, dur) {
+          return new Promise(resolve => {
+            if (scene.cancelled) return resolve();
+            const L = path.getTotalLength();
+            utils.set(dot, { opacity: 1 });
+            const prog = { t: 0 };
+            const a = animate(prog, { t: [0, 1], duration: dur * MOTION, ease: 'inOutQuad',
+              onUpdate: () => { const pt = path.getPointAtLength(L * prog.t);
+                                dot.setAttribute('cx', pt.x); dot.setAttribute('cy', pt.y); },
+              onComplete: () => { dot.style.opacity = 0; resolve(); } });
+            scene.anims.push(a);
+          });
+        }
+        while (!scene.cancelled) {
+          for (let i = 0; i < nodes.length; i++) {
+            if (scene.cancelled) return;
+            nodes[i].classList.add('lit');
+            await wait(scene, 650); if (scene.cancelled) return;
+            if (i < wires.length) {
+              // l'énergie quitte la carte et part dans le point
+              nodes[i].classList.remove('lit');
+              await pulseTravel(pulses[i], wires[i], 850);
+            } else {
+              // dernière carte : brille un moment, puis tout s'éteint
+              await wait(scene, 1400); if (scene.cancelled) return;
+              nodes[i].classList.remove('lit');
+              await wait(scene, 900);
+            }
+          }
+        }
+      })();
+    }
+  };
+
+  function next() { if (!busy && cur < stations.length - 1) goto(cur + 1); }
+  function prev() { if (!busy && cur > 0) goto(cur - 1); }
+  window.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); next(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); prev(); }
+    else if (e.key === 'o' || e.key === 'O' || e.key === 'ArrowUp') { e.preventDefault(); if (!busy) toOverview(); }
+    else if (e.key === 'ArrowDown' || e.key === 'Escape') { e.preventDefault(); if (!busy) goto(cur); }
+  });
+  stations.forEach((s, i) => s.el.addEventListener('click', () => { if (overview && !busy) goto(i); }));
+
+  window.addEventListener('resize', () => {
+    stations.forEach(s => { s.w = s.el.offsetWidth; s.h = s.el.offsetHeight; s.cx = s.x + s.w / 2; s.cy = s.y + s.h / 2; });
+    if (overview) toOverview();
+    else { const s = stations[cur]; cam.x = s.cx; cam.y = s.cy; cam.zoom = fitZoom(s); render(); }
+  });
+
+  const hashIdx = stations.findIndex(s => '#' + s.el.id === location.hash);
+  const start = hashIdx >= 0 ? hashIdx : 0;
+  cur = start;
+  cam.x = stations[start].cx; cam.y = stations[start].cy; cam.zoom = fitZoom(stations[start]);
+  render();
+  setHud(start);
+  stations[start].el.style.visibility = 'hidden';
+  Promise.all([document.fonts.ready, new Promise(r => setTimeout(r, 240))]).then(() => {
+    const st = stations[start];
+    st.el.style.visibility = '';
+    if (cur !== start) return;
+    const scene = st.el.dataset.scene;
+    if (scene && sceneRegistry[scene]) sceneRegistry[scene].run(st.el);
+    else playIntro(st, true);
+  });
+})();
+</script>
+</body>
+</html>
